@@ -120,6 +120,13 @@ jobs:
       DEPLOY_USER: deploy
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0        # the Slack summary lists the commits since the previous deploy
+
+      - name: What runs there now
+        run: |
+          prev=$(curl -s -m 15 "https://nt-node.${{ vars.TEST_DOMAIN }}/health" | python3 -c "import json,sys; print(json.load(sys.stdin).get('commit',''))" 2>/dev/null || true)
+          echo "PREV_COMMIT=$prev" >> "$GITHUB_ENV"
 
       - name: SSH setup
         env:
@@ -175,3 +182,27 @@ jobs:
       - name: Deploy
         working-directory: deploy/test
         run: ./deploy.sh "$DEPLOY_USER@$SERVER"
+
+      # A summary in Slack (#nodetide-dev) through an incoming webhook, when the secret SLACK_DEPLOY_WEBHOOK is set; also on failure
+      - name: Tell Slack
+        if: always()
+        env:
+          SLACK_WEBHOOK: ${{ secrets.SLACK_DEPLOY_WEBHOOK }}
+          STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NODE: https://nt-node.${{ vars.TEST_DOMAIN }}
+        run: |
+          [ -n "$SLACK_WEBHOOK" ] || { echo "no SLACK_DEPLOY_WEBHOOK secret: nothing posted"; exit 0; }
+          now=$(curl -s -m 20 "$NODE/health" | python3 -c "import json,sys; print(json.load(sys.stdin).get('commit','?'))" 2>/dev/null || echo unreachable)
+          if [ -n "$PREV_COMMIT" ] && git cat-file -e "$PREV_COMMIT^{commit}" 2>/dev/null; then
+            changes=$(git log --format='• `%h` %s' "$PREV_COMMIT..HEAD" -- . | head -15)
+          else
+            changes=$(git log --format='• `%h` %s' -5)
+          fi
+          [ -n "$changes" ] || changes="• no new commits (redeploy)"
+          icon=$([ "$STATUS" = success ] && echo ":white_check_mark:" || echo ":x:")
+          text="$icon *Test stack deploy: $STATUS*  (<$RUN_URL|run>)
+          $NODE now runs \`$now\` (was \`${PREV_COMMIT:-?}\`)
+          $changes"
+          python3 -c "import json,sys; print(json.dumps({'text': sys.argv[1]}))" "$(printf '%s' "$text" | sed 's/^          //')" \
+            | curl -s -m 20 -X POST -H 'Content-Type: application/json' --data @- "$SLACK_WEBHOOK"
