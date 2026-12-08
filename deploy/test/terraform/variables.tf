@@ -74,3 +74,9 @@ variable "mail_enabled" {
   type        = bool
   default     = true
 }
+
+variable "zone_mail_exchanger" {
+  description = "The mail server that receives mail for the zone itself (MX at the apex), e.g. mail.kuklin.eu. Empty = no mail records at the apex. The server must accept the domain."
+  type        = string
+  default     = ""
+}

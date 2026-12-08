@@ -249,3 +249,40 @@ resource "hcloud_rdns" "mail_v6" {
   ip_address = hcloud_server.stack.ipv6_address
   dns_ptr    = local.mail_host
 }
+
+# ---- mail for the zone itself (addresses @<dns_zone>), handled by a mail server elsewhere ------------------------------
+# Only the DNS side: MX, SPF (that server may send for the domain) and a DMARC policy that only reports for now (the server
+# does not sign with DKIM yet, so mail it forwards would fail a stricter policy).
+locals {
+  apex_mail = var.dns_zone != "" && var.zone_mail_exchanger != ""
+}
+
+resource "hcloud_zone_rrset" "apex_mx" {
+  count = local.apex_mail ? 1 : 0
+
+  zone    = local.zone_name
+  name    = "@"
+  type    = "MX"
+  ttl     = 3600
+  records = [{ value = "10 ${trimsuffix(var.zone_mail_exchanger, ".")}.", comment = "mail for the zone" }]
+}
+
+resource "hcloud_zone_rrset" "apex_spf" {
+  count = local.apex_mail ? 1 : 0
+
+  zone    = local.zone_name
+  name    = "@"
+  type    = "TXT"
+  ttl     = 3600
+  records = [{ value = "\"v=spf1 mx -all\"", comment = "only the MX host sends for the zone" }]
+}
+
+resource "hcloud_zone_rrset" "apex_dmarc" {
+  count = local.apex_mail ? 1 : 0
+
+  zone    = local.zone_name
+  name    = "_dmarc"
+  type    = "TXT"
+  ttl     = 3600
+  records = [{ value = "\"v=DMARC1; p=none; rua=mailto:postmaster@${local.zone_name}\"", comment = "report only until the server signs with DKIM" }]
+}
